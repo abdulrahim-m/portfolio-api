@@ -77,8 +77,14 @@ func (s *Server) Handler() http.Handler {
 		middleware.Recover(),
 		middleware.SecurityHeaders(s.cfg.IsProduction()),
 		middleware.CORS(s.cfg.AllowedOrigins),
-		middleware.BodyLimit(1<<20),
 	)
+}
+
+// AdminToken issues an admin bearer token without a password check. It exists
+// for in-process callers such as the seed command; it is not exposed over HTTP.
+func (s *Server) AdminToken() (string, error) {
+	tok, _, err := s.signer.Issue()
+	return tok, err
 }
 
 // Routes lists every registered "METHOD /path" pattern (used by the spec drift test).
@@ -90,10 +96,21 @@ func (s *Server) Routes() []string {
 	return out
 }
 
+// defaultBodyLimit caps request bodies on every route unless it asks for more.
+const defaultBodyLimit = 1 << 20
+
 func (s *Server) handle(pattern string, h httpx.HandlerFunc, mws ...middleware.Middleware) {
+	s.handleLimit(pattern, defaultBodyLimit, h, mws...)
+}
+
+// handleLimit is handle with a route-specific request body limit (used by the
+// CV upload). The limit sits innermost so authentication and rate limiting run
+// before any body is read.
+func (s *Server) handleLimit(pattern string, limit int64, h httpx.HandlerFunc, mws ...middleware.Middleware) {
 	method, path, _ := strings.Cut(pattern, " ")
 	s.routes = append(s.routes, route{method, path})
-	s.mux.Handle(pattern, middleware.Chain(h, mws...))
+	chain := append(append([]middleware.Middleware{}, mws...), middleware.BodyLimit(limit))
+	s.mux.Handle(pattern, middleware.Chain(h, chain...))
 }
 
 // notFound is the catch-all. ServeMux would answer unknown paths and wrong

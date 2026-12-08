@@ -1,114 +1,98 @@
-// Package seed fills an empty database with realistic sample content so the
-// API (and the terminal card) have something to show on first run.
+// Package seed fills an empty database from a JSON file (initial.json by
+// default, embedded in the binary) so the site has something to show on first
+// run.
+//
+// The data is not written to the database directly. It is replayed through the
+// real API handlers (PUT /profile, POST /projects, PUT .../case-study), so the
+// seed file is held to exactly the same validation as anything sent over HTTP
+// and can never put the database in a state the API would refuse.
 package seed
 
 import (
+	"bytes"
 	"context"
+	_ "embed"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 
-	"portfolio-api/internal/model"
 	"portfolio-api/internal/store"
 )
 
-func ptr[T any](v T) *T { return &v }
+// Initial is the embedded default seed file.
+//
+//go:embed initial.json
+var Initial []byte
 
-// Run inserts the sample data only when there are no projects yet.
-// It reports whether anything was inserted.
-func Run(ctx context.Context, st *store.Store) (bool, error) {
+type file struct {
+	Profile  json.RawMessage   `json:"profile"`
+	Projects []json.RawMessage `json:"projects"`
+}
+
+// ShouldSeed reports whether the database has no projects yet.
+func ShouldSeed(ctx context.Context, st *store.Store) (bool, error) {
 	_, total, err := st.ListProjects(ctx, store.ProjectFilter{IncludeHidden: true, Limit: 1})
-	if err != nil {
-		return false, err
-	}
-	if total > 0 {
-		return false, nil
+	return total == 0, err
+}
+
+// Apply replays data through h using the given admin bearer token. A project
+// may carry a "case_study" array of blocks next to its normal fields.
+func Apply(h http.Handler, token string, data []byte) error {
+	var f file
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&f); err != nil {
+		return fmt.Errorf("seed file: %w", err)
 	}
 
-	if _, err := st.UpdateProfile(ctx, &model.Profile{
-		Name:             "Your Name",
-		Headline:         "Software engineer who ships small, sturdy things",
-		Bio:              "I build backends, tools and the occasional beautiful interface. Replace this with your own story via PUT /api/v1/profile.",
-		Location:         "Somewhere on Earth",
-		Email:            "hello@example.com",
-		AvailableForWork: true,
-		Socials: []model.Social{
-			{Label: "GitHub", URL: "https://github.com/your-username"},
-			{Label: "LinkedIn", URL: "https://www.linkedin.com/in/your-username"},
-		},
-	}); err != nil {
-		return false, err
-	}
-
-	projects := []model.Project{
-		{
-			Slug: "portfolio-api", Name: "Portfolio API", Summary: "The backend behind this site",
-			Role: "Designer and sole developer", Status: model.StatusDeployed,
-			Architecture: []string{"Go", "SQLite", "OpenAPI"}, License: "MIT", IsPublic: true,
-			CodeURL: "https://github.com/your-username/portfolio-api", LiveURL: "https://example.com",
-			Overview: "A small, dependency-light Go service that serves projects, a contact form and a profile. Ships with OpenAPI docs and a terminal business card.",
-			Featured: true, Visible: true, SortOrder: 1, StartedAt: ptr("2026-01-15"),
-		},
-		{
-			Slug: "habit-garden", Name: "Habit Garden", Summary: "Grow a virtual garden by keeping real habits",
-			Role: "Lead developer", Status: model.StatusInDevelopment,
-			Architecture: []string{"Kotlin", "Jetpack Compose", "Room"}, License: "Proprietary", IsPublic: false,
-			Overview: "An Android app that turns streaks into plants. Currently in closed testing.",
-			Featured: true, Visible: true, SortOrder: 2, StartedAt: ptr("2026-06-01"),
-		},
-		{
-			Slug: "tiny-tracer", Name: "Tiny Tracer", Summary: "A friendly CLI for tracing HTTP requests",
-			Role: "Author and maintainer", Status: model.StatusBeta,
-			Architecture: []string{"Rust", "tokio"}, License: "Apache-2.0", IsPublic: true,
-			CodeURL:  "https://github.com/your-username/tiny-tracer",
-			Overview: "Prints a timing waterfall for any URL: DNS, TLS, first byte and total.",
-			Visible:  true, SortOrder: 3, StartedAt: ptr("2025-09-10"),
-		},
-		{
-			Slug: "retro-notes", Name: "Retro Notes", Summary: "Sticky-note boards for team retrospectives",
-			Role: "Full-stack developer", Status: model.StatusArchived,
-			Architecture: []string{"TypeScript", "React", "PostgreSQL"}, License: "MIT", IsPublic: true,
-			CodeURL:  "https://github.com/your-username/retro-notes",
-			Overview: "My first real-time collaborative app. Retired, but still a good reference.",
-			Visible:  true, SortOrder: 4, StartedAt: ptr("2023-03-01"),
-		},
-		{
-			Slug: "secret-side-project", Name: "Secret Side Project", Summary: "Not ready for the world yet",
-			Role: "Everything", Status: model.StatusPlanned,
-			Architecture: []string{"Go"}, License: "", IsPublic: false,
-			Overview: "A draft. Only visible with an admin token, to show how `visible: false` works.",
-			Visible:  false, SortOrder: 99,
-		},
-	}
-	for i := range projects {
-		if _, err := st.CreateProject(ctx, &projects[i]); err != nil {
-			return false, err
+	if len(f.Profile) > 0 {
+		if err := call(h, token, http.MethodPut, "/api/v1/profile", f.Profile); err != nil {
+			return fmt.Errorf("profile: %w", err)
 		}
 	}
+	for i, raw := range f.Projects {
+		var m map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &m); err != nil {
+			return fmt.Errorf("projects[%d]: %w", i, err)
+		}
+		study := m["case_study"]
+		delete(m, "case_study")
+		body, _ := json.Marshal(m)
 
-	experience := []model.Experience{
-		{Kind: model.KindWork, Organization: "Example Corp", Title: "Senior Backend Engineer", Location: "Remote",
-			StartDate: "2024-02-01", Description: "Own the payments platform: Go services, Postgres and on-call."},
-		{Kind: model.KindWork, Organization: "Startup Ltd", Title: "Software Engineer", Location: "Remote",
-			StartDate: "2021-06-01", EndDate: ptr("2024-01-31"), Description: "Built the first version of the public API."},
-		{Kind: model.KindEducation, Organization: "Your University", Title: "BSc Computer Science",
-			StartDate: "2017-09-01", EndDate: ptr("2021-06-30")},
-	}
-	for i := range experience {
-		if _, err := st.CreateExperience(ctx, &experience[i]); err != nil {
-			return false, err
+		var created struct {
+			Slug string `json:"slug"`
+		}
+		if err := callInto(h, token, http.MethodPost, "/api/v1/projects", body, &created); err != nil {
+			return fmt.Errorf("projects[%d]: %w", i, err)
+		}
+		if len(study) > 0 {
+			payload := append(append([]byte(`{"blocks":`), study...), '}')
+			path := "/api/v1/projects/" + url.PathEscape(created.Slug) + "/case-study"
+			if err := call(h, token, http.MethodPut, path, payload); err != nil {
+				return fmt.Errorf("projects[%d] (%s) case study: %w", i, created.Slug, err)
+			}
 		}
 	}
+	return nil
+}
 
-	skills := []model.Skill{
-		{Name: "Go", Category: "Languages", Level: 5, SortOrder: 1},
-		{Name: "TypeScript", Category: "Languages", Level: 4, SortOrder: 2},
-		{Name: "Rust", Category: "Languages", Level: 3, SortOrder: 3},
-		{Name: "PostgreSQL", Category: "Data", Level: 4, SortOrder: 1},
-		{Name: "SQLite", Category: "Data", Level: 4, SortOrder: 2},
-		{Name: "Docker", Category: "Tooling", Level: 4, SortOrder: 1},
+func call(h http.Handler, token, method, path string, body []byte) error {
+	return callInto(h, token, method, path, body, nil)
+}
+
+func callInto(h http.Handler, token, method, path string, body []byte, out any) error {
+	req := httptest.NewRequest(method, path, bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+token)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code >= 300 {
+		return fmt.Errorf("%s %s -> %d: %s", method, path, rec.Code, bytes.TrimSpace(rec.Body.Bytes()))
 	}
-	for i := range skills {
-		if _, err := st.CreateSkill(ctx, &skills[i]); err != nil {
-			return false, err
-		}
+	if out != nil {
+		return json.Unmarshal(rec.Body.Bytes(), out)
 	}
-	return true, nil
+	return nil
 }

@@ -25,10 +25,11 @@ type recorder struct{ got []model.Connection }
 func (r *recorder) NewConnection(c model.Connection) { r.got = append(r.got, c) }
 
 type env struct {
-	t    *testing.T
-	srv  *api.Server
-	h    http.Handler
-	note *recorder
+	t     *testing.T
+	srv   *api.Server
+	h     http.Handler
+	note  *recorder
+	cvDir string
 }
 
 func newEnv(t *testing.T) *env {
@@ -39,17 +40,19 @@ func newEnv(t *testing.T) *env {
 	}
 	t.Cleanup(func() { st.Close() })
 	note := &recorder{}
+	cvDir := filepath.Join(t.TempDir(), "cv")
 	srv, err := api.New(api.Options{
 		Config: config.Config{
 			Env: "development", AdminPassword: adminPassword,
 			TokenSecret: []byte("0123456789abcdef0123456789abcdef"), TokenTTL: 3600e9,
+			CVDir: cvDir, CVMaxBytes: 64 << 10,
 		},
 		Store: st, Notifier: note,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &env{t: t, srv: srv, h: srv.Handler(), note: note}
+	return &env{t: t, srv: srv, h: srv.Handler(), note: note, cvDir: cvDir}
 }
 
 type resp struct {

@@ -20,7 +20,7 @@ func TestTokenRoundTripAndTampering(t *testing.T) {
 	cases := map[string]string{
 		"empty":          "",
 		"two parts":      parts[0] + "." + parts[1],
-		"bad signature":  parts[0] + "." + parts[1] + "." + parts[2][:len(parts[2])-2] + "AA",
+		"bad signature":  parts[0] + "." + parts[1] + "." + flipFirst(parts[2]),
 		"swapped header": "eyJhbGciOiJub25lIn0." + parts[1] + ".",
 		"other payload":  parts[0] + "." + parts[1] + "x." + parts[2],
 	}
@@ -64,4 +64,13 @@ func TestPasswordHash(t *testing.T) {
 			t.Errorf("accepted bad hash %q", bad)
 		}
 	}
+}
+
+// flipFirst changes the first character of s. Unlike edits at the end of a
+// base64url string, this always changes the decoded bytes.
+func flipFirst(s string) string {
+	if s[0] == 'A' {
+		return "B" + s[1:]
+	}
+	return "A" + s[1:]
 }

@@ -31,6 +31,10 @@ type Config struct {
 	TrustProxy     bool     // read the client IP from X-Forwarded-For (only behind a proxy you control)
 	PublicURL      string   // optional canonical base URL, used in the terminal card
 
+	// CV storage. Uploaded CVs are kept on disk, one file per version, and never deleted.
+	CVDir      string
+	CVMaxBytes int64
+
 	// Optional integrations.
 	NotifyWebhook string // POSTed a JSON message for each new contact-form submission
 }
@@ -46,7 +50,13 @@ func Load() (Config, error) {
 		TrustProxy:    getBool("PORTFOLIO_TRUST_PROXY"),
 		PublicURL:     strings.TrimRight(get("PORTFOLIO_PUBLIC_URL", ""), "/"),
 		NotifyWebhook: get("PORTFOLIO_NOTIFY_WEBHOOK", ""),
+		CVDir:         get("PORTFOLIO_CV_DIR", "data/cv"),
 	}
+	cvMax, err := strconv.ParseInt(get("PORTFOLIO_CV_MAX_BYTES", "10485760"), 10, 64)
+	if err != nil || cvMax < 1<<10 || cvMax > 100<<20 {
+		return c, errors.New("PORTFOLIO_CV_MAX_BYTES must be between 1024 and 104857600")
+	}
+	c.CVMaxBytes = cvMax
 	if c.Env != "development" && c.Env != "production" {
 		return c, fmt.Errorf("PORTFOLIO_ENV must be development or production, got %q", c.Env)
 	}

@@ -2,7 +2,10 @@
 // Nothing in here knows about HTTP or SQL.
 package model
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 // ---- Projects -------------------------------------------------------------
 
@@ -13,6 +16,7 @@ const (
 	StatusInDevelopment ProjectStatus = "in_development"
 	StatusBeta          ProjectStatus = "beta"
 	StatusDeployed      ProjectStatus = "deployed" // running in production
+	StatusReleased      ProjectStatus = "released" // finished and shipped (e.g. a tagged release), not hosted
 	StatusMaintenance   ProjectStatus = "maintenance"
 	StatusPaused        ProjectStatus = "paused"
 	StatusArchived      ProjectStatus = "archived"
@@ -20,7 +24,7 @@ const (
 
 // ProjectStatuses lists every valid status in lifecycle order.
 var ProjectStatuses = []ProjectStatus{
-	StatusPlanned, StatusInDevelopment, StatusBeta, StatusDeployed,
+	StatusPlanned, StatusInDevelopment, StatusBeta, StatusDeployed, StatusReleased,
 	StatusMaintenance, StatusPaused, StatusArchived,
 }
 
@@ -40,16 +44,21 @@ type Project struct {
 	Summary      string        `json:"summary"`
 	Role         string        `json:"role"`
 	Status       ProjectStatus `json:"status"`
-	Architecture []string      `json:"architecture"` // languages, frameworks, tools
+	StatusDetail string        `json:"status_detail"` // short text after the status, e.g. "v1.0.0"
+	Architecture []string      `json:"architecture"`  // languages, frameworks, tools
 	License      string        `json:"license"`
 	IsPublic     bool          `json:"is_public"` // source code is publicly available
 	CodeURL      string        `json:"code_url"`
 	LiveURL      string        `json:"live_url"`
+	ReleaseURL   string        `json:"release_url"`
 	Overview     string        `json:"overview"`
+	Note         string        `json:"note"` // muted line for projects with nothing to link to yet
 	Featured     bool          `json:"featured"`
 	Visible      bool          `json:"visible"` // shown on the public site (false = draft)
 	SortOrder    int           `json:"sort_order"`
-	StartedAt    *string       `json:"started_at"` // YYYY-MM-DD
+	StartedAt    *string       `json:"started_at"`     // YYYY-MM or YYYY-MM-DD
+	EndedAt      *string       `json:"ended_at"`       // same format; null = ongoing or unknown
+	HasCaseStudy bool          `json:"has_case_study"` // computed: a write-up exists to link to
 	CreatedAt    time.Time     `json:"created_at"`
 	UpdatedAt    time.Time     `json:"updated_at"`
 }
@@ -105,10 +114,66 @@ type Profile struct {
 	Location         string    `json:"location"`
 	Email            string    `json:"email"`
 	AvatarURL        string    `json:"avatar_url"`
-	ResumeURL        string    `json:"resume_url"`
+	Intro            string    `json:"intro"`
+	PrimaryTech      []string  `json:"primary_tech"`
+	CVURL            string    `json:"cv_url"` // computed: "/api/v1/cv" once a CV has been uploaded, else ""
 	AvailableForWork bool      `json:"available_for_work"`
 	Socials          []Social  `json:"socials"`
 	UpdatedAt        time.Time `json:"updated_at"`
+}
+
+// ---- Case studies ----------------------------------------------------------
+
+type BlockType string
+
+const (
+	BlockText     BlockType = "text"
+	BlockList     BlockType = "list"
+	BlockStack    BlockType = "stack"
+	BlockDiagram  BlockType = "diagram"
+	BlockCode     BlockType = "code"
+	BlockGallery  BlockType = "gallery"
+	BlockTimeline BlockType = "timeline"
+	BlockTodo     BlockType = "todo" // owner-only reminder; never served to the public
+)
+
+// Block is one entry in a project's case study. Data is the type-specific
+// JSON object (already validated), which includes "type" and "title".
+type Block struct {
+	ID        int64           `json:"-"`
+	ProjectID int64           `json:"-"`
+	Position  int             `json:"-"`
+	Type      BlockType       `json:"-"`
+	Draft     bool            `json:"-"`
+	Data      json.RawMessage `json:"-"`
+	CreatedAt time.Time       `json:"-"`
+	UpdatedAt time.Time       `json:"-"`
+}
+
+// MarshalJSON flattens the block into the shape clients use:
+// {"id":1,"position":0,"draft":false,"type":"text","title":"...", ...payload}.
+func (b Block) MarshalJSON() ([]byte, error) {
+	m := map[string]json.RawMessage{}
+	if err := json.Unmarshal(b.Data, &m); err != nil {
+		return nil, err
+	}
+	put := func(k string, v any) { raw, _ := json.Marshal(v); m[k] = raw }
+	put("id", b.ID)
+	put("position", b.Position)
+	put("draft", b.Draft)
+	put("updated_at", b.UpdatedAt)
+	return json.Marshal(m)
+}
+
+// ---- CV --------------------------------------------------------------------
+
+type CVVersion struct {
+	ID           int64     `json:"id"`
+	OriginalName string    `json:"filename"`
+	StoredName   string    `json:"-"` // on-disk name, chosen by the server
+	SizeBytes    int64     `json:"size_bytes"`
+	SHA256       string    `json:"sha256"`
+	UploadedAt   time.Time `json:"uploaded_at"`
 }
 
 // ---- Experience & skills ---------------------------------------------------

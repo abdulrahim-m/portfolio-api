@@ -1,7 +1,7 @@
 // Command server runs the portfolio API.
 //
 //	server [serve]   start the HTTP server (default)
-//	server seed      insert sample data into an empty database
+//	server seed [file]  fill an empty database from a JSON file (default: built-in initial.json)
 //	server hashpw    read a password on stdin, print a hash for PORTFOLIO_ADMIN_PASSWORD_HASH
 package main
 
@@ -63,7 +63,7 @@ func usage(w io.Writer) {
 
 Usage:
   server [serve]   start the HTTP server (default)
-  server seed      insert sample data into an empty database
+  server seed [file]  fill an empty database from a JSON file (default: built-in initial.json)
   server hashpw    read a password on stdin and print its hash
   server version   print the version
 
@@ -152,20 +152,41 @@ func seedCmd() error {
 	if err != nil {
 		return err
 	}
+	data := seed.Initial
+	source := "built-in initial.json"
+	if len(os.Args) > 2 {
+		if data, err = os.ReadFile(os.Args[2]); err != nil {
+			return err
+		}
+		source = os.Args[2]
+	}
 	st, err := store.Open(cfg.DBPath)
 	if err != nil {
 		return err
 	}
 	defer st.Close()
-	inserted, err := seed.Run(context.Background(), st)
+
+	ctx := context.Background()
+	empty, err := seed.ShouldSeed(ctx, st)
 	if err != nil {
 		return err
 	}
-	if inserted {
-		fmt.Println("Seeded sample profile, projects, experience and skills into", cfg.DBPath)
-	} else {
+	if !empty {
 		fmt.Println("Database already has projects; nothing seeded.")
+		return nil
 	}
+	srv, err := api.New(api.Options{Config: cfg, Store: st})
+	if err != nil {
+		return err
+	}
+	token, err := srv.AdminToken()
+	if err != nil {
+		return err
+	}
+	if err := seed.Apply(srv.Handler(), token, data); err != nil {
+		return fmt.Errorf("seeding from %s: %w", source, err)
+	}
+	fmt.Println("Seeded profile, projects and case studies from", source, "into", cfg.DBPath)
 	return nil
 }
 

@@ -66,6 +66,14 @@ func validDate(s string) bool {
 	return err == nil
 }
 
+// validMonthOrDate accepts "2026-03" or "2026-03-15".
+func validMonthOrDate(s string) bool {
+	if _, err := time.Parse("2006-01", s); err == nil {
+		return true
+	}
+	return validDate(s)
+}
+
 // pathID parses a numeric {id} path value. A non-numeric id can never exist, so it's a 404.
 func pathID(r *http.Request, what string) (int64, error) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
@@ -74,6 +82,8 @@ func pathID(r *http.Request, what string) (int64, error) {
 	}
 	return id, nil
 }
+
+func itoa(n int64) string { return strconv.FormatInt(n, 10) }
 
 func trimPtr(p *string) *string {
 	if p == nil {

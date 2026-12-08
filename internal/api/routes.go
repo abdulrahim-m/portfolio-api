@@ -29,12 +29,28 @@ func (s *Server) registerRoutes() {
 	// ---- Projects ----------------------------------------------------------
 	// Reads are public (admins also see drafts); writes need a token.
 	s.handle("GET /api/v1/projects", s.listProjects, maybeAdmin)
+	s.handle("GET /api/v1/projects/facets", s.getFacets, maybeAdmin)
 	s.handle("GET /api/v1/projects/{slug}", s.getProject, maybeAdmin)
 	s.handle("GET /api/v1/projects/{slug}/badge.svg", s.projectBadge, maybeAdmin)
 	s.handle("POST /api/v1/projects", s.createProject, admin)
 	s.handle("PUT /api/v1/projects/{slug}", s.replaceProject, admin)
 	s.handle("PATCH /api/v1/projects/{slug}", s.patchProject, admin)
 	s.handle("DELETE /api/v1/projects/{slug}", s.deleteProject, admin)
+
+	// ---- Case studies ------------------------------------------------------
+	// The public page payload. Admins additionally receive drafts and todo reminders.
+	s.handle("GET /api/v1/projects/{slug}/case-study", s.getCaseStudy, maybeAdmin)
+	s.handle("PUT /api/v1/projects/{slug}/case-study", s.putCaseStudy, admin)
+	s.handle("POST /api/v1/projects/{slug}/case-study/blocks", s.createBlock, admin)
+	s.handle("PUT /api/v1/projects/{slug}/case-study/blocks/{id}", s.replaceBlock, admin)
+	s.handle("DELETE /api/v1/projects/{slug}/case-study/blocks/{id}", s.deleteBlock, admin)
+
+	// ---- CV ------------------------------------------------------------------
+	s.handle("GET /api/v1/cv", s.downloadCV)
+	s.handle("GET /api/v1/cv/info", s.cvInfo)
+	s.handleLimit("PUT /api/v1/cv", s.cfg.CVMaxBytes+(64<<10), s.uploadCV, admin)
+	s.handle("GET /api/v1/cv/versions", s.listCVVersions, admin)
+	s.handle("GET /api/v1/cv/versions/{id}", s.downloadCVVersion, admin)
 
 	// ---- Connections (contact form) ---------------------------------------
 	s.handle("POST /api/v1/connections", s.createConnection, contactLimit)

@@ -1,0 +1,443 @@
+{
+  "profile": {
+    "name": "Your Name",
+    "headline": "Go, Rust & Systems Engineering",
+    "intro": "I build backend systems and software that solve practical problems. My work focuses on Go, Rust, system architecture, and developing maintainable applications under real-world constraints.",
+    "bio": "",
+    "location": "",
+    "email": "hello@example.com",
+    "primary_tech": [
+      "Go",
+      "Rust",
+      "REST APIs",
+      "MySQL",
+      "SQLite",
+      "Docker"
+    ],
+    "available_for_work": false,
+    "socials": [
+      {
+        "label": "GitHub",
+        "url": "https://github.com/your-username"
+      },
+      {
+        "label": "LinkedIn",
+        "url": "https://www.linkedin.com/in/your-username"
+      }
+    ]
+  },
+  "projects": [
+    {
+      "slug": "engineering-association-platform",
+      "name": "Engineering Association Digital Platform",
+      "summary": "A digital platform for the Engineering Students Association at the University of Khartoum. It began as an online presence and grew to cover content and user management, events, forms, decision-tree bots, certificate generation, and an election module that has not yet been used in a real election.",
+      "role": "Technical Office Lead & Backend Engineer",
+      "status": "deployed",
+      "architecture": [
+        "Go",
+        "MySQL",
+        "SeaweedFS",
+        "Docker",
+        "Oracle Cloud Infrastructure",
+        "GitHub Actions",
+        "REST APIs"
+      ],
+      "license": "Apache License 2.0",
+      "is_public": true,
+      "code_url": "https://github.com/Engineering-Association-UofK/",
+      "live_url": "https://sea.uofk.edu",
+      "featured": true,
+      "sort_order": 1,
+      "started_at": "2025-11",
+      "ended_at": "2026-10",
+      "case_study": [
+        {
+          "type": "text",
+          "title": "Overview",
+          "paragraphs": [
+            "A digital platform developed for the Engineering Students Association at the University of Khartoum. It is deployed and publicly accessible.",
+            "The project was originally intended to establish an online presence for the association. It evolved into a broader platform supporting content management, user management, events, forms, interactive decision-tree bots, certificate generation, and association elections."
+          ]
+        },
+        {
+          "type": "list",
+          "title": "Main features",
+          "items": [
+            "Content management",
+            "User management",
+            "Events",
+            "Forms",
+            "Interactive decision-tree bots",
+            "Certificate generation",
+            {
+              "title": "Association elections",
+              "text": "Implemented, but not yet used in an actual election. It is not an operational election deployment."
+            }
+          ]
+        },
+        {
+          "type": "diagram",
+          "title": "System architecture",
+          "caption": "Simplified view of the main runtime components.",
+          "diagram": {
+            "width": 760,
+            "height": 280,
+            "nodes": [
+              {
+                "id": "clients",
+                "label": "Web clients",
+                "sub": "Browser",
+                "x": 20,
+                "y": 105,
+                "w": 160,
+                "h": 70,
+                "kind": "client"
+              },
+              {
+                "id": "api",
+                "label": "Go backend",
+                "sub": "REST APIs",
+                "x": 300,
+                "y": 105,
+                "w": 170,
+                "h": 70,
+                "kind": "service"
+              },
+              {
+                "id": "mysql",
+                "label": "MySQL",
+                "sub": "Relational data",
+                "x": 580,
+                "y": 30,
+                "w": 160,
+                "h": 70,
+                "kind": "data"
+              },
+              {
+                "id": "seaweed",
+                "label": "SeaweedFS",
+                "sub": "Object storage",
+                "x": 580,
+                "y": 180,
+                "w": 160,
+                "h": 70,
+                "kind": "data"
+              }
+            ],
+            "edges": [
+              {
+                "from": "clients",
+                "to": "api",
+                "label": "HTTP"
+              },
+              {
+                "from": "api",
+                "to": "mysql"
+              },
+              {
+                "from": "api",
+                "to": "seaweed"
+              }
+            ],
+            "verified": false
+          }
+        },
+        {
+          "type": "diagram",
+          "title": "Deployment",
+          "caption": "Simplified view of how the platform is built and hosted.",
+          "diagram": {
+            "width": 760,
+            "height": 200,
+            "groups": [
+              {
+                "id": "oci",
+                "label": "Oracle Cloud Infrastructure",
+                "x": 300,
+                "y": 20,
+                "w": 440,
+                "h": 160
+              }
+            ],
+            "nodes": [
+              {
+                "id": "gha",
+                "label": "GitHub Actions",
+                "sub": "CI/CD",
+                "x": 20,
+                "y": 65,
+                "w": 190,
+                "h": 70,
+                "kind": "infra"
+              },
+              {
+                "id": "docker",
+                "label": "Docker",
+                "sub": "Containerised deployment",
+                "x": 360,
+                "y": 65,
+                "w": 320,
+                "h": 70,
+                "kind": "infra"
+              }
+            ],
+            "edges": [
+              {
+                "from": "gha",
+                "to": "docker",
+                "label": "deploys"
+              }
+            ],
+            "verified": false
+          }
+        },
+        {
+          "type": "stack",
+          "title": "Technology stack",
+          "groups": [
+            {
+              "label": "Backend",
+              "items": [
+                "Go",
+                "REST APIs"
+              ]
+            },
+            {
+              "label": "Data and storage",
+              "items": [
+                "MySQL",
+                "SeaweedFS"
+              ]
+            },
+            {
+              "label": "Infrastructure",
+              "items": [
+                "Docker",
+                "Oracle Cloud Infrastructure"
+              ]
+            },
+            {
+              "label": "Delivery",
+              "items": [
+                "GitHub Actions",
+                "CI/CD"
+              ]
+            }
+          ]
+        },
+        {
+          "type": "list",
+          "title": "My contributions",
+          "items": [
+            "Technical Office Lead and Backend Engineer, November 2025 – October 2026.",
+            "Built the Go backend and its REST APIs.",
+            "Independently designed the database schemas.",
+            "Independently designed the deployment infrastructure."
+          ]
+        },
+        {
+          "type": "todo",
+          "title": "Initial requirements and context",
+          "hint": "What did the association need at the start, and who uses the platform?"
+        },
+        {
+          "type": "todo",
+          "title": "Engineering challenges",
+          "hint": "Two or three real problems you hit (design, data, deployment) and how you approached them."
+        },
+        {
+          "type": "todo",
+          "title": "Architectural decisions",
+          "hint": "Why Go, MySQL and SeaweedFS? Trade-offs you made, in your own words."
+        },
+        {
+          "type": "todo",
+          "title": "Screenshots",
+          "hint": "Add a gallery block with images from /public/images/."
+        }
+      ]
+    },
+    {
+      "slug": "stride",
+      "name": "Stride",
+      "summary": "A notes and tasks application built around a Rust core and a Flutter interface, with a reusable, layered architecture. Released as v1.0.0 with Android APKs.",
+      "role": "Independent Developer",
+      "status": "released",
+      "status_detail": "v1.0.0",
+      "architecture": [
+        "Rust",
+        "Flutter",
+        "Dart",
+        "Rust FFI"
+      ],
+      "featured": true,
+      "sort_order": 2,
+      "case_study": [
+        {
+          "type": "text",
+          "title": "Overview",
+          "paragraphs": [
+            "Stride is a notes and tasks application built around a Rust core and a Flutter interface. It is finished and released as v1.0.0, with Android APKs published on the project’s GitHub release."
+          ]
+        },
+        {
+          "type": "list",
+          "title": "Architecture",
+          "items": [
+            {
+              "title": "Rust core",
+              "text": "Handles the core application logic."
+            },
+            {
+              "title": "Flutter interface",
+              "text": "Provides the user interface, written in Dart."
+            },
+            {
+              "title": "FFI integration",
+              "text": "The interface talks to the Rust core through Rust FFI."
+            },
+            {
+              "title": "Layered structure",
+              "text": "Responsibilities are separated into models, repositories and services, so the core stays reusable."
+            }
+          ]
+        },
+        {
+          "type": "diagram",
+          "title": "Layers",
+          "caption": "Simplified view of how the interface and core are separated.",
+          "diagram": {
+            "width": 760,
+            "height": 240,
+            "groups": [
+              {
+                "id": "core",
+                "label": "Rust core",
+                "x": 270,
+                "y": 15,
+                "w": 470,
+                "h": 210
+              }
+            ],
+            "nodes": [
+              {
+                "id": "ui",
+                "label": "Flutter interface",
+                "sub": "Dart",
+                "x": 20,
+                "y": 85,
+                "w": 170,
+                "h": 70,
+                "kind": "client"
+              },
+              {
+                "id": "services",
+                "label": "Services",
+                "x": 300,
+                "y": 55,
+                "w": 130,
+                "h": 56,
+                "kind": "service"
+              },
+              {
+                "id": "repos",
+                "label": "Repositories",
+                "x": 470,
+                "y": 55,
+                "w": 130,
+                "h": 56,
+                "kind": "service"
+              },
+              {
+                "id": "models",
+                "label": "Models",
+                "x": 590,
+                "y": 145,
+                "w": 130,
+                "h": 56,
+                "kind": "data"
+              }
+            ],
+            "edges": [
+              {
+                "from": "ui",
+                "to": "services",
+                "label": "Rust FFI"
+              },
+              {
+                "from": "services",
+                "to": "repos"
+              },
+              {
+                "from": "repos",
+                "to": "models"
+              }
+            ],
+            "verified": false
+          }
+        },
+        {
+          "type": "stack",
+          "title": "Technology stack",
+          "groups": [
+            {
+              "label": "Core",
+              "items": [
+                "Rust"
+              ]
+            },
+            {
+              "label": "Interface",
+              "items": [
+                "Flutter",
+                "Dart"
+              ]
+            },
+            {
+              "label": "Integration",
+              "items": [
+                "Rust FFI"
+              ]
+            },
+            {
+              "label": "Release",
+              "items": [
+                "Android APK via GitHub release v1.0.0"
+              ]
+            }
+          ]
+        },
+        {
+          "type": "todo",
+          "title": "Product development",
+          "hint": "What problem Stride solves, what you decided to build first, how you shipped v1.0.0."
+        },
+        {
+          "type": "todo",
+          "title": "FFI details",
+          "hint": "How the Rust/Dart boundary is structured, and a short real code snippet (use a code block)."
+        },
+        {
+          "type": "todo",
+          "title": "Screenshots",
+          "hint": "Add a gallery block with real app screenshots."
+        }
+      ]
+    },
+    {
+      "slug": "botanical-utility-drone",
+      "name": "Botanical Utility Drone",
+      "summary": "An engineering graduation project exploring a small utility robot for botanical and greenhouse-related tasks, combining mechanical design, electronics, control systems and software.",
+      "role": "Graduation Project / Software Development",
+      "status": "in_development",
+      "architecture": [
+        "Mechanical design",
+        "Electronics",
+        "Control systems",
+        "Simulation"
+      ],
+      "note": "Software direction: simulation-first development and reusable components, with eventual integration with physical hardware. Documentation will be added as the project progresses.",
+      "sort_order": 3
+    }
+  ]
+}

@@ -14,6 +14,9 @@ import (
 	"portfolio-api/internal/store"
 )
 
+// reservedSlugs would collide with fixed paths under /projects/.
+var reservedSlugs = map[string]bool{"facets": true}
+
 var (
 	slugRe    = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
 	nonSlugRe = regexp.MustCompile(`[^a-z0-9]+`)
@@ -26,16 +29,20 @@ type projectInput struct {
 	Summary      string              `json:"summary"`
 	Role         string              `json:"role"`
 	Status       model.ProjectStatus `json:"status"`
+	StatusDetail string              `json:"status_detail"`
 	Architecture []string            `json:"architecture"`
 	License      string              `json:"license"`
 	IsPublic     bool                `json:"is_public"`
 	CodeURL      string              `json:"code_url"`
 	LiveURL      string              `json:"live_url"`
+	ReleaseURL   string              `json:"release_url"`
 	Overview     string              `json:"overview"`
+	Note         string              `json:"note"`
 	Featured     bool                `json:"featured"`
 	Visible      *bool               `json:"visible"` // default true
 	SortOrder    int                 `json:"sort_order"`
 	StartedAt    *string             `json:"started_at"`
+	EndedAt      *string             `json:"ended_at"`
 }
 
 func (in projectInput) toModel() model.Project {
@@ -45,9 +52,10 @@ func (in projectInput) toModel() model.Project {
 	}
 	return model.Project{
 		Slug: in.Slug, Name: in.Name, Summary: in.Summary, Role: in.Role, Status: in.Status,
-		Architecture: in.Architecture, License: in.License, IsPublic: in.IsPublic,
-		CodeURL: in.CodeURL, LiveURL: in.LiveURL, Overview: in.Overview, Featured: in.Featured,
-		Visible: visible, SortOrder: in.SortOrder, StartedAt: in.StartedAt,
+		StatusDetail: in.StatusDetail, Architecture: in.Architecture, License: in.License,
+		IsPublic: in.IsPublic, CodeURL: in.CodeURL, LiveURL: in.LiveURL, ReleaseURL: in.ReleaseURL,
+		Overview: in.Overview, Note: in.Note, Featured: in.Featured,
+		Visible: visible, SortOrder: in.SortOrder, StartedAt: in.StartedAt, EndedAt: in.EndedAt,
 	}
 }
 
@@ -58,16 +66,20 @@ type projectPatch struct {
 	Summary      *string              `json:"summary"`
 	Role         *string              `json:"role"`
 	Status       *model.ProjectStatus `json:"status"`
+	StatusDetail *string              `json:"status_detail"`
 	Architecture *[]string            `json:"architecture"`
 	License      *string              `json:"license"`
 	IsPublic     *bool                `json:"is_public"`
 	CodeURL      *string              `json:"code_url"`
 	LiveURL      *string              `json:"live_url"`
+	ReleaseURL   *string              `json:"release_url"`
 	Overview     *string              `json:"overview"`
+	Note         *string              `json:"note"`
 	Featured     *bool                `json:"featured"`
 	Visible      *bool                `json:"visible"`
 	SortOrder    *int                 `json:"sort_order"`
 	StartedAt    *string              `json:"started_at"` // "" clears it
+	EndedAt      *string              `json:"ended_at"`   // "" clears it
 }
 
 func (pp projectPatch) apply(p *model.Project) {
@@ -85,6 +97,18 @@ func (pp projectPatch) apply(p *model.Project) {
 	}
 	if pp.Status != nil {
 		p.Status = *pp.Status
+	}
+	if pp.StatusDetail != nil {
+		p.StatusDetail = *pp.StatusDetail
+	}
+	if pp.ReleaseURL != nil {
+		p.ReleaseURL = *pp.ReleaseURL
+	}
+	if pp.Note != nil {
+		p.Note = *pp.Note
+	}
+	if pp.EndedAt != nil {
+		p.EndedAt = pp.EndedAt
 	}
 	if pp.Architecture != nil {
 		p.Architecture = *pp.Architecture
@@ -136,8 +160,12 @@ func normalizeProject(p *model.Project) {
 	p.License = strings.TrimSpace(p.License)
 	p.CodeURL = strings.TrimSpace(p.CodeURL)
 	p.LiveURL = strings.TrimSpace(p.LiveURL)
+	p.ReleaseURL = strings.TrimSpace(p.ReleaseURL)
+	p.StatusDetail = strings.TrimSpace(p.StatusDetail)
 	p.Overview = strings.TrimSpace(p.Overview)
+	p.Note = strings.TrimSpace(p.Note)
 	p.StartedAt = trimPtr(p.StartedAt)
+	p.EndedAt = trimPtr(p.EndedAt)
 
 	seen := map[string]bool{}
 	tags := make([]string, 0, len(p.Architecture))
@@ -155,7 +183,9 @@ func validateProject(p *model.Project) error {
 	var v httpx.Validator
 	checkLen(&v, "name", p.Name, 1, 120)
 	checkLen(&v, "role", p.Role, 1, 120)
-	checkLen(&v, "summary", p.Summary, 0, 200)
+	checkLen(&v, "summary", p.Summary, 0, 500)
+	checkLen(&v, "status_detail", p.StatusDetail, 0, 40)
+	checkLen(&v, "note", p.Note, 0, 500)
 	checkLen(&v, "overview", p.Overview, 0, 10000)
 	checkLen(&v, "license", p.License, 0, 60)
 
@@ -170,6 +200,8 @@ func validateProject(p *model.Project) error {
 	switch {
 	case p.Slug == "":
 		v.Add("slug", "is required (none could be derived from the name, e.g. non-latin names)")
+	case reservedSlugs[p.Slug]:
+		v.Add("slug", "is reserved")
 	case len(p.Slug) > 64 || !slugRe.MatchString(p.Slug):
 		v.Add("slug", "must be 1-64 chars of lowercase letters, digits and single hyphens")
 	}
@@ -183,11 +215,23 @@ func validateProject(p *model.Project) error {
 
 	checkURL(&v, "code_url", p.CodeURL)
 	checkURL(&v, "live_url", p.LiveURL)
+	checkURL(&v, "release_url", p.ReleaseURL)
 	if p.IsPublic && p.CodeURL == "" {
 		v.Add("code_url", "is required when is_public is true")
 	}
-	if p.StartedAt != nil && !validDate(*p.StartedAt) {
-		v.Add("started_at", "must be a date in YYYY-MM-DD format")
+	startOK := p.StartedAt == nil || validMonthOrDate(*p.StartedAt)
+	if !startOK {
+		v.Add("started_at", "must be YYYY-MM or YYYY-MM-DD")
+	}
+	if p.EndedAt != nil {
+		switch {
+		case !validMonthOrDate(*p.EndedAt):
+			v.Add("ended_at", "must be YYYY-MM or YYYY-MM-DD")
+		case p.StartedAt == nil:
+			v.Add("ended_at", "needs started_at to be set")
+		case startOK && *p.EndedAt < *p.StartedAt:
+			v.Add("ended_at", "must not be before started_at")
+		}
 	}
 	return v.Err()
 }
@@ -212,7 +256,6 @@ func (s *Server) listProjects(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	f := store.ProjectFilter{
-		Tech:          strings.TrimSpace(q.Get("tech")),
 		Query:         strings.TrimSpace(q.Get("q")),
 		IncludeHidden: httpx.IsAdmin(r.Context()),
 		Limit:         page.Limit,
@@ -220,6 +263,22 @@ func (s *Server) listProjects(w http.ResponseWriter, r *http.Request) error {
 	}
 
 	var v httpx.Validator
+	for _, t := range q["tech"] {
+		if t = strings.TrimSpace(t); t != "" {
+			f.Tech = append(f.Tech, t)
+		}
+	}
+	if len(f.Tech) > 5 {
+		v.Add("tech", "at most 5 tech filters can be combined")
+	}
+	switch sort := q.Get("sort"); sort {
+	case "", "manual":
+		f.Sort = store.SortManual
+	case "latest":
+		f.Sort = store.SortLatest
+	default:
+		v.Add("sort", "must be manual or latest")
+	}
 	if st := q.Get("status"); st != "" {
 		if !model.ProjectStatus(st).Valid() {
 			v.Add("status", "unknown status")
@@ -335,4 +394,13 @@ func (s *Server) deleteProject(w http.ResponseWriter, r *http.Request) error {
 		return projectStoreErr(err, "")
 	}
 	return httpx.NoContent(w)
+}
+
+// getFacets lists the status and technology options (with counts) for filter UIs.
+func (s *Server) getFacets(w http.ResponseWriter, r *http.Request) error {
+	f, err := s.store.ProjectFacets(r.Context(), httpx.IsAdmin(r.Context()))
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusOK, f)
 }

@@ -5,7 +5,7 @@ tidy:   ## first-time setup: fetch dependencies and write go.sum
 	go mod tidy
 run:    ## run locally (loads .env if present)
 	@set -a; [ -f .env ] && . ./.env; set +a; go run ./cmd/server
-seed:   ## insert sample data into an empty database
+seed:   ## fill an empty database from internal/seed/initial.json
 	@set -a; [ -f .env ] && . ./.env; set +a; go run ./cmd/server seed
 test:
 	go test -race ./...

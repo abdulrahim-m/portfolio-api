@@ -16,7 +16,8 @@ type profileInput struct {
 	Location         string         `json:"location"`
 	Email            string         `json:"email"`
 	AvatarURL        string         `json:"avatar_url"`
-	ResumeURL        string         `json:"resume_url"`
+	Intro            string         `json:"intro"`
+	PrimaryTech      []string       `json:"primary_tech"`
 	AvailableForWork bool           `json:"available_for_work"`
 	Socials          []model.Social `json:"socials"`
 }
@@ -26,6 +27,7 @@ func (s *Server) getProfile(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	s.attachCV(r, p)
 	return httpx.JSON(w, http.StatusOK, p)
 }
 
@@ -41,7 +43,8 @@ func (s *Server) putProfile(w http.ResponseWriter, r *http.Request) error {
 		Location:         strings.TrimSpace(in.Location),
 		Email:            strings.TrimSpace(in.Email),
 		AvatarURL:        strings.TrimSpace(in.AvatarURL),
-		ResumeURL:        strings.TrimSpace(in.ResumeURL),
+		Intro:            strings.TrimSpace(in.Intro),
+		PrimaryTech:      cleanTags(in.PrimaryTech),
 		AvailableForWork: in.AvailableForWork,
 		Socials:          make([]model.Social, 0, len(in.Socials)),
 	}
@@ -59,7 +62,13 @@ func (s *Server) putProfile(w http.ResponseWriter, r *http.Request) error {
 		checkEmail(&v, "email", p.Email)
 	}
 	checkURL(&v, "avatar_url", p.AvatarURL)
-	checkURL(&v, "resume_url", p.ResumeURL)
+	checkLen(&v, "intro", p.Intro, 0, 600)
+	if len(p.PrimaryTech) > 12 {
+		v.Add("primary_tech", "must have at most 12 entries")
+	}
+	for i, t := range p.PrimaryTech {
+		checkLen(&v, fmt.Sprintf("primary_tech[%d]", i), t, 1, 40)
+	}
 	if len(p.Socials) > 12 {
 		v.Add("socials", "must have at most 12 entries")
 	}
@@ -79,5 +88,20 @@ func (s *Server) putProfile(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	s.attachCV(r, updated)
 	return httpx.JSON(w, http.StatusOK, updated)
+}
+
+// cleanTags trims entries and drops blanks and case-insensitive duplicates.
+func cleanTags(in []string) []string {
+	seen := map[string]bool{}
+	out := make([]string, 0, len(in))
+	for _, t := range in {
+		t = strings.TrimSpace(t)
+		if k := strings.ToLower(t); t != "" && !seen[k] {
+			seen[k] = true
+			out = append(out, t)
+		}
+	}
+	return out
 }

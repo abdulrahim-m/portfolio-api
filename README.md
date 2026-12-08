@@ -7,7 +7,7 @@ simple-but-solid admin security, and one dependency (the SQLite driver).
 
 ```bash
 go mod tidy            # first time only: fetches modernc.org/sqlite and writes go.sum
-make seed              # optional: sample profile, projects, skills
+make seed              # fill an empty DB from internal/seed/initial.json (profile, projects, case studies)
 make run               # http://localhost:8080
 ```
 
@@ -41,7 +41,7 @@ curl -s -X POST localhost:8080/api/v1/auth/login -H 'Content-Type: application/j
   1-hour HS256 token. Send `Authorization: Bearer <token>`. The token header is pinned (no `alg` confusion), issuer/subject/expiry are checked.
 - **Rate limits** per client IP: login 5 burst then ~5/min; contact form 3 burst then 1/min. In-memory, single instance.
 - **Contact form**: honeypot field `website`, validation, IPs stored only as a salted truncated hash, optional webhook ping.
-- **Hardening**: 1 MiB body cap, strict JSON (unknown fields rejected), http(s)-only URLs, security headers, CORS allow-list,
+- **Hardening**: 1 MiB body cap (10 MiB on the CV upload only), strict JSON (unknown fields rejected), http(s)-only URLs, security headers, CORS allow-list,
   production refuses to start without a password hash and a 32+ char token secret.
 - **Behind a proxy?** Set `PORTFOLIO_TRUST_PROXY=true` only if your proxy overwrites `X-Forwarded-For`; otherwise rate limits see the proxy's IP.
 
@@ -88,3 +88,32 @@ internal/card, notify, seed
 `make test` runs the suite with the race detector. One test fails if `openapi.yaml` and the registered routes ever drift apart,
 so update the spec whenever you add a route. `make build` produces a static binary (no CGO); the Dockerfile builds a distroless image
 (mount a volume at `/data`).
+
+## Case studies, CV and seed data (v1.1)
+
+**Case studies.** `GET /api/v1/projects/{slug}/case-study` returns `{project, blocks, admin_view}`:
+everything the project page renders, in one request. Blocks are typed (`text`, `list`, `stack`,
+`diagram`, `code`, `gallery`, `timeline`, `todo`) and strictly validated, so stored content can
+always be rendered. A block with `draft: true`, and every `todo` block (your "still to write"
+reminders), is only returned to an admin token; that call also sets `admin_view: true`, which is
+the site's cue to show reminders and "unverified" marks on diagrams (`diagram.verified`).
+`PUT` the same URL to replace the whole study (this also reorders), or use
+`POST/PUT/DELETE .../case-study/blocks[/{id}]` for single blocks. See `/docs` for every shape.
+
+**CV.** `PUT /api/v1/cv` (admin, multipart field `file`, PDF only) stores a new version under
+`PORTFOLIO_CV_DIR`; `GET /api/v1/cv` serves the newest as a download. Older versions are never
+deleted and stay available to admins at `/api/v1/cv/versions`. `profile.cv_url` is set once a CV exists.
+
+```sh
+curl -X PUT -H "Authorization: Bearer $TOKEN" -F file=@cv.pdf http://localhost:8080/api/v1/cv
+```
+
+**Seed file.** `internal/seed/initial.json` (embedded in the binary) holds the profile, projects and
+case studies. `server seed [other.json]` replays it through the real handlers, so it is validated
+exactly like API input. It only runs against a database without projects.
+
+**Listing.** `GET /api/v1/projects` accepts `q` (name, summary, overview, role, technologies),
+`status`, repeated `tech` (all must match), `featured` and `sort=latest` (newest `started_at`
+first; projects without a start date are last). `GET /api/v1/projects/facets` returns filter options.
+
+Upgrading from 1.0: migration `0002` runs on start. `profile.resume_url` is gone (replaced by `cv_url`).
