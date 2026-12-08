@@ -55,7 +55,7 @@ jobs:
           # Move into place and restart the systemd service (adjust service name & path)
           ssh -i ~/.ssh/id_ed25519 "${SSH_USER}@${SSH_HOST}" '
             set -euo pipefail
-            sudo install -m 0755 /tmp/app.new /opt/myapp/app
+            sudo install -m 0755 /tmp/app.new /opt/portfolio/app
             rm -f /tmp/app.new
-            sudo systemctl restart myapp.service
+            sudo systemctl restart portfolio.service
           '
