@@ -1,0 +1,61 @@
+name: Build and Deploy Go App
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Run tests
+        run: go test ./...
+
+      - name: Build binary for Linux
+        env:
+          CGO_ENABLED: 0
+          GOOS: linux
+          GOARCH: amd64 # Change to arm64 if your Ubuntu server runs on ARM
+        run: go build -trimpath -ldflags="-s -w" -o app ./cmd/server # Adjust package path if needed
+
+      - name: Configure SSH and deploy binary
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_KEY: ${{ secrets.SSH_KEY }}
+        run: |
+          set -euo pipefail
+
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+
+          ssh-keyscan -H "$SSH_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          chmod 644 ~/.ssh/known_hosts
+
+          # Upload to a staging path first to avoid overwriting an active binary in place
+          scp -i ~/.ssh/id_ed25519 ./app "${SSH_USER}@${SSH_HOST}:/tmp/app.new"
+
+          # Move into place and restart the systemd service (adjust service name & path)
+          ssh -i ~/.ssh/id_ed25519 "${SSH_USER}@${SSH_HOST}" '
+            set -euo pipefail
+            sudo install -m 0755 /tmp/app.new /opt/myapp/app
+            rm -f /tmp/app.new
+            sudo systemctl restart myapp.service
+          '
