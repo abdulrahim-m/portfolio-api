@@ -1,0 +1,984 @@
+openapi: 3.0.3
+info:
+  title: Portfolio API
+  version: 1.0.0
+  description: |
+    Backend for a personal portfolio website: projects, a contact form
+    ("connections"), profile, experience timeline and skills.
+
+    ## Reading vs writing
+    Everything a visitor needs is **public and read-only**, with two exceptions that are
+    public *writes*: sending a message (`POST /api/v1/connections`) and logging in.
+    Every other write requires an admin bearer token.
+
+    ## Authentication
+    1. `POST /api/v1/auth/login` with the admin password returns a short-lived token
+       (1 hour by default).
+    2. Send it on admin requests as `Authorization: Bearer <token>`.
+       In this page, click **Authorize** and paste the token to try admin endpoints.
+
+    Login is rate limited per IP (burst of 5, then ~5 per minute). Tokens are signed
+    HS256 JWTs with a fixed header, issuer, subject and expiry.
+
+    ## Errors
+    Every error, including unknown routes and wrong methods, has the same shape:
+
+    ```json
+    {"error": {"code": "validation_failed", "message": "one or more fields are invalid",
+               "details": [{"field": "email", "message": "must be a valid email address"}],
+               "request_id": "9f2c1e4b7a3d58c06e1f2a9b"}}
+    ```
+    `code` is stable and machine-readable; `message` is for humans; `details` appears
+    for validation errors. Quote `request_id` (also sent as the `X-Request-ID` header)
+    when reporting a problem.
+
+    | Status | code                    | Meaning                                  |
+    |--------|-------------------------|------------------------------------------|
+    | 400    | `bad_request`           | Malformed JSON or empty body             |
+    | 401    | `unauthorized` / `invalid_credentials` | Missing, bad or expired token / wrong password |
+    | 404    | `not_found`             | No such resource or endpoint             |
+    | 405    | `method_not_allowed`    | Path exists, method does not (see `Allow`) |
+    | 409    | `conflict`              | Unique value already taken (e.g. slug)   |
+    | 413    | `payload_too_large`     | Body over 1 MiB                          |
+    | 415    | `unsupported_media_type`| Send `Content-Type: application/json`    |
+    | 422    | `validation_failed`     | Well-formed JSON with invalid values     |
+    | 429    | `rate_limited`          | See the `Retry-After` header             |
+    | 500    | `internal_error`        | Our fault; details are only in server logs |
+
+    ## Lists
+    Collections return `{"data": [...], "meta": {"total", "limit", "offset"}}`.
+    Paginated endpoints take `limit` (default 50, max 100) and `offset`.
+
+    ## Fun extras
+    * `curl <this host>/` prints a colourful terminal business card.
+    * `GET /api/v1/projects/{slug}/badge.svg` is an embeddable status badge for READMEs.
+servers:
+  - url: /
+tags:
+  - name: Projects
+  - name: Connections
+    description: Contact-form messages. Sending is public; reading and managing is admin-only.
+  - name: Profile
+  - name: Experience
+  - name: Skills
+  - name: Auth
+  - name: System
+
+paths:
+  /:
+    get:
+      tags: [System]
+      summary: API index, or a terminal business card for curl
+      description: |
+        Command-line HTTP clients (curl, wget, httpie) receive a plain-text, ANSI-coloured
+        card. Everyone else gets a small JSON index. Force either with `?format=text|json`.
+      parameters:
+        - name: format
+          in: query
+          schema: {type: string, enum: [text, json]}
+      responses:
+        "200":
+          description: JSON index or text card
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Index"}
+            text/plain:
+              schema: {type: string}
+
+  /card:
+    get:
+      tags: [System]
+      summary: Terminal business card (always text)
+      parameters:
+        - name: color
+          in: query
+          description: Set to `false` to strip ANSI colours.
+          schema: {type: string, enum: ["true", "false"], default: "true"}
+      responses:
+        "200":
+          description: The card
+          content:
+            text/plain:
+              schema: {type: string}
+
+  /healthz:
+    get:
+      tags: [System]
+      summary: Liveness and database check
+      responses:
+        "200":
+          description: Healthy
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Health"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+
+  /docs:
+    get:
+      tags: [System]
+      summary: This documentation page
+      responses:
+        "200":
+          description: HTML page
+          content:
+            text/html:
+              schema: {type: string}
+
+  /openapi.yaml:
+    get:
+      tags: [System]
+      summary: The OpenAPI document
+      responses:
+        "200":
+          description: OpenAPI 3 YAML
+          content:
+            application/yaml:
+              schema: {type: string}
+
+  /api/v1/stats:
+    get:
+      tags: [System]
+      summary: Dashboard counts
+      description: Project and message counts by status. Admin only.
+      security: [{bearerAuth: []}]
+      responses:
+        "200":
+          description: Counts
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Stats"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+
+  /api/v1/auth/login:
+    post:
+      tags: [Auth]
+      summary: Exchange the admin password for a bearer token
+      description: Rate limited per IP. Wrong passwords always return the same 401.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/LoginRequest"}
+      responses:
+        "200":
+          description: Logged in
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/LoginResponse"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+        "429": {$ref: "#/components/responses/RateLimited"}
+
+  /api/v1/projects:
+    get:
+      tags: [Projects]
+      summary: List projects
+      description: |
+        Public callers see only `visible` projects. With a valid admin token, drafts are
+        included too. Ordered by `sort_order`, then newest `started_at`.
+      security: [{}, {bearerAuth: []}]
+      parameters:
+        - name: status
+          in: query
+          schema: {$ref: "#/components/schemas/ProjectStatus"}
+        - name: tech
+          in: query
+          description: Case-insensitive exact match against an `architecture` entry.
+          schema: {type: string, example: Go}
+        - name: featured
+          in: query
+          schema: {type: boolean}
+        - name: q
+          in: query
+          description: Substring search over name, summary and overview.
+          schema: {type: string}
+        - {$ref: "#/components/parameters/Limit"}
+        - {$ref: "#/components/parameters/Offset"}
+      responses:
+        "200":
+          description: A page of projects
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ProjectList"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+    post:
+      tags: [Projects]
+      summary: Create a project
+      description: If `slug` is omitted it is derived from `name`.
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ProjectInput"}
+      responses:
+        "201":
+          description: Created
+          headers:
+            Location:
+              schema: {type: string, example: /api/v1/projects/my-app}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Project"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "415": {$ref: "#/components/responses/UnsupportedMediaType"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+
+  /api/v1/projects/{slug}:
+    parameters:
+      - {$ref: "#/components/parameters/Slug"}
+    get:
+      tags: [Projects]
+      summary: Get one project
+      security: [{}, {bearerAuth: []}]
+      responses:
+        "200":
+          description: The project
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Project"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+    put:
+      tags: [Projects]
+      summary: Replace a project
+      description: |
+        Full replacement: omitted optional fields reset to their defaults. Omit `slug` to
+        keep the current URL, or send a new one to rename it.
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ProjectInput"}
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Project"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "415": {$ref: "#/components/responses/UnsupportedMediaType"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+    patch:
+      tags: [Projects]
+      summary: Partially update a project
+      description: 'Only the fields you send change. Send `"started_at": ""` to clear the date.'
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ProjectPatch"}
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Project"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "415": {$ref: "#/components/responses/UnsupportedMediaType"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+    delete:
+      tags: [Projects]
+      summary: Delete a project
+      security: [{bearerAuth: []}]
+      responses:
+        "204": {description: Deleted}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+
+  /api/v1/projects/{slug}/badge.svg:
+    parameters:
+      - {$ref: "#/components/parameters/Slug"}
+    get:
+      tags: [Projects]
+      summary: Status badge (SVG)
+      description: |
+        A Shields-style badge showing the project's status, cached for 5 minutes. Embed it:
+        `![status](https://your-site/api/v1/projects/my-app/badge.svg)`
+      security: [{}, {bearerAuth: []}]
+      responses:
+        "200":
+          description: SVG image
+          content:
+            image/svg+xml:
+              schema: {type: string}
+        "404": {$ref: "#/components/responses/NotFound"}
+
+  /api/v1/connections:
+    post:
+      tags: [Connections]
+      summary: Send me a message (contact form)
+      description: |
+        Public. Rate limited per IP (3 messages, then 1 per minute). The `website` field is a
+        honeypot: leave it empty (hide it from humans with CSS). A filled value gets a normal
+        looking 201, but nothing is stored.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ConnectionInput"}
+      responses:
+        "201":
+          description: Received
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ConnectionReceipt"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "413": {$ref: "#/components/responses/PayloadTooLarge"}
+        "415": {$ref: "#/components/responses/UnsupportedMediaType"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+        "429": {$ref: "#/components/responses/RateLimited"}
+    get:
+      tags: [Connections]
+      summary: List messages
+      description: Admin only. Newest first.
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: status
+          in: query
+          schema: {$ref: "#/components/schemas/ConnectionStatus"}
+        - {$ref: "#/components/parameters/Limit"}
+        - {$ref: "#/components/parameters/Offset"}
+      responses:
+        "200":
+          description: A page of messages
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ConnectionList"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+
+  /api/v1/connections/{id}:
+    parameters:
+      - {$ref: "#/components/parameters/ID"}
+    get:
+      tags: [Connections]
+      summary: Get one message
+      security: [{bearerAuth: []}]
+      responses:
+        "200":
+          description: The message
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Connection"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+    patch:
+      tags: [Connections]
+      summary: Change a message's status
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ConnectionPatch"}
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Connection"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "415": {$ref: "#/components/responses/UnsupportedMediaType"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+    delete:
+      tags: [Connections]
+      summary: Delete a message
+      security: [{bearerAuth: []}]
+      responses:
+        "204": {description: Deleted}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+
+  /api/v1/profile:
+    get:
+      tags: [Profile]
+      summary: Get the profile
+      description: 'A singleton: there is exactly one profile.'
+      responses:
+        "200":
+          description: The profile
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Profile"}
+    put:
+      tags: [Profile]
+      summary: Replace the profile
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ProfileInput"}
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Profile"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "415": {$ref: "#/components/responses/UnsupportedMediaType"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+
+  /api/v1/experience:
+    get:
+      tags: [Experience]
+      summary: List the experience timeline
+      description: Ongoing entries first, then most recent.
+      responses:
+        "200":
+          description: Timeline entries
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ExperienceList"}
+    post:
+      tags: [Experience]
+      summary: Add a timeline entry
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ExperienceInput"}
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Experience"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "415": {$ref: "#/components/responses/UnsupportedMediaType"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+
+  /api/v1/experience/{id}:
+    parameters:
+      - {$ref: "#/components/parameters/ID"}
+    put:
+      tags: [Experience]
+      summary: Replace a timeline entry
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ExperienceInput"}
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Experience"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "415": {$ref: "#/components/responses/UnsupportedMediaType"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+    delete:
+      tags: [Experience]
+      summary: Delete a timeline entry
+      security: [{bearerAuth: []}]
+      responses:
+        "204": {description: Deleted}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+
+  /api/v1/skills:
+    get:
+      tags: [Skills]
+      summary: List skills
+      description: Ordered by category, then `sort_order`, then name.
+      responses:
+        "200":
+          description: Skills
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SkillList"}
+    post:
+      tags: [Skills]
+      summary: Add a skill
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/SkillInput"}
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Skill"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "415": {$ref: "#/components/responses/UnsupportedMediaType"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+
+  /api/v1/skills/{id}:
+    parameters:
+      - {$ref: "#/components/parameters/ID"}
+    put:
+      tags: [Skills]
+      summary: Replace a skill
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/SkillInput"}
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Skill"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "415": {$ref: "#/components/responses/UnsupportedMediaType"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+    delete:
+      tags: [Skills]
+      summary: Delete a skill
+      security: [{bearerAuth: []}]
+      responses:
+        "204": {description: Deleted}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Token from `POST /api/v1/auth/login`.
+
+  parameters:
+    Slug:
+      name: slug
+      in: path
+      required: true
+      schema: {type: string, example: portfolio-api}
+    ID:
+      name: id
+      in: path
+      required: true
+      schema: {type: integer, format: int64, minimum: 1}
+    Limit:
+      name: limit
+      in: query
+      schema: {type: integer, minimum: 1, maximum: 100, default: 50}
+    Offset:
+      name: offset
+      in: query
+      schema: {type: integer, minimum: 0, default: 0}
+
+  responses:
+    BadRequest:
+      description: Malformed JSON or empty body
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+          example: {error: {code: bad_request, message: request body is not valid JSON, request_id: 9f2c1e4b7a3d58c06e1f2a9b}}
+    Unauthorized:
+      description: Missing, invalid or expired token (or wrong password on login)
+      headers:
+        WWW-Authenticate:
+          schema: {type: string, example: Bearer realm="portfolio-api"}
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+          example: {error: {code: unauthorized, message: authentication required, request_id: 9f2c1e4b7a3d58c06e1f2a9b}}
+    NotFound:
+      description: No such resource
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+          example: {error: {code: not_found, message: project not found, request_id: 9f2c1e4b7a3d58c06e1f2a9b}}
+    Conflict:
+      description: A unique value is already taken
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+          example: {error: {code: conflict, message: 'a project with slug "my-app" already exists', request_id: 9f2c1e4b7a3d58c06e1f2a9b}}
+    PayloadTooLarge:
+      description: Body over 1 MiB
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+    UnsupportedMediaType:
+      description: Content-Type must be application/json
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+    Unprocessable:
+      description: Valid JSON, invalid values
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+          example:
+            error:
+              code: validation_failed
+              message: one or more fields are invalid
+              details:
+                - {field: email, message: must be a valid email address}
+              request_id: 9f2c1e4b7a3d58c06e1f2a9b
+    RateLimited:
+      description: Too many requests
+      headers:
+        Retry-After:
+          description: Seconds until you may retry
+          schema: {type: integer}
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+    Unavailable:
+      description: A dependency (the database) is down
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: {type: string, example: validation_failed}
+            message: {type: string}
+            details:
+              type: array
+              items: {$ref: "#/components/schemas/FieldError"}
+            request_id: {type: string}
+    FieldError:
+      type: object
+      required: [field, message]
+      properties:
+        field: {type: string, example: email}
+        message: {type: string, example: must be a valid email address}
+
+    Meta:
+      type: object
+      required: [total, limit, offset]
+      properties:
+        total: {type: integer, description: Total matching items across all pages}
+        limit: {type: integer}
+        offset: {type: integer}
+
+    Index:
+      type: object
+      properties:
+        name: {type: string}
+        version: {type: string}
+        docs: {type: string}
+        openapi: {type: string}
+        links:
+          type: object
+          additionalProperties: {type: string}
+        hint: {type: string}
+    Health:
+      type: object
+      properties:
+        status: {type: string, example: ok}
+        version: {type: string}
+        uptime_seconds: {type: integer}
+    Stats:
+      type: object
+      properties:
+        projects:
+          type: object
+          properties:
+            total: {type: integer}
+            visible: {type: integer}
+            by_status:
+              type: object
+              additionalProperties: {type: integer}
+        connections:
+          type: object
+          properties:
+            total: {type: integer}
+            by_status:
+              type: object
+              additionalProperties: {type: integer}
+
+    LoginRequest:
+      type: object
+      required: [password]
+      additionalProperties: false
+      properties:
+        password: {type: string, format: password, maxLength: 256}
+    LoginResponse:
+      type: object
+      required: [token, token_type, expires_at]
+      properties:
+        token: {type: string}
+        token_type: {type: string, example: Bearer}
+        expires_at: {type: string, format: date-time}
+
+    ProjectStatus:
+      type: string
+      enum: [planned, in_development, beta, deployed, maintenance, paused, archived]
+      description: "`deployed` means running in production."
+    Project:
+      type: object
+      required: [id, slug, name, summary, role, status, architecture, license, is_public, code_url,
+                 live_url, overview, featured, visible, sort_order, started_at, created_at, updated_at]
+      properties:
+        id: {type: integer, format: int64}
+        slug: {type: string, example: portfolio-api}
+        name: {type: string, example: Portfolio API}
+        summary: {type: string, description: One-line tagline for cards, example: A tiny Go backend for a personal site}
+        role: {type: string, description: Your part in the project, example: Sole developer}
+        status: {$ref: "#/components/schemas/ProjectStatus"}
+        architecture:
+          type: array
+          description: Languages, frameworks and tools used
+          items: {type: string}
+          example: [Go, SQLite, OpenAPI]
+        license: {type: string, description: SPDX id or free text, example: MIT}
+        is_public: {type: boolean, description: Whether the source code is publicly available}
+        code_url: {type: string, description: Link to the code (required when is_public), example: "https://github.com/you/portfolio-api"}
+        live_url: {type: string, example: "https://example.com"}
+        overview: {type: string, description: Long-form description (Markdown is fine)}
+        featured: {type: boolean}
+        visible: {type: boolean, description: "Shown on the public site. `false` = draft, visible to admins only."}
+        sort_order: {type: integer, description: Lower comes first}
+        started_at: {type: string, format: date, nullable: true}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    ProjectInput:
+      type: object
+      required: [name, role, status]
+      additionalProperties: false
+      properties:
+        slug: {type: string, maxLength: 64, pattern: "^[a-z0-9]+(-[a-z0-9]+)*$", description: Derived from name when omitted}
+        name: {type: string, minLength: 1, maxLength: 120}
+        summary: {type: string, maxLength: 200}
+        role: {type: string, minLength: 1, maxLength: 120}
+        status: {$ref: "#/components/schemas/ProjectStatus"}
+        architecture:
+          type: array
+          maxItems: 30
+          items: {type: string, minLength: 1, maxLength: 40}
+        license: {type: string, maxLength: 60}
+        is_public: {type: boolean, default: false}
+        code_url: {type: string, format: uri, description: "Required when `is_public` is true. http(s) only."}
+        live_url: {type: string, format: uri}
+        overview: {type: string, maxLength: 10000}
+        featured: {type: boolean, default: false}
+        visible: {type: boolean, default: true}
+        sort_order: {type: integer, default: 0}
+        started_at: {type: string, format: date, nullable: true}
+      example:
+        name: Portfolio API
+        summary: A tiny Go backend for a personal site
+        role: Sole developer
+        status: deployed
+        architecture: [Go, SQLite, OpenAPI]
+        license: MIT
+        is_public: true
+        code_url: "https://github.com/you/portfolio-api"
+        overview: Serves my projects, profile and contact form.
+        featured: true
+        started_at: "2026-01-15"
+    ProjectPatch:
+      type: object
+      additionalProperties: false
+      description: Any subset of the ProjectInput fields.
+      properties:
+        slug: {type: string}
+        name: {type: string}
+        summary: {type: string}
+        role: {type: string}
+        status: {$ref: "#/components/schemas/ProjectStatus"}
+        architecture: {type: array, items: {type: string}}
+        license: {type: string}
+        is_public: {type: boolean}
+        code_url: {type: string}
+        live_url: {type: string}
+        overview: {type: string}
+        featured: {type: boolean}
+        visible: {type: boolean}
+        sort_order: {type: integer}
+        started_at: {type: string, description: 'YYYY-MM-DD, or "" to clear'}
+      example: {status: deployed, live_url: "https://example.com"}
+    ProjectList:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items: {$ref: "#/components/schemas/Project"}
+        meta: {$ref: "#/components/schemas/Meta"}
+
+    ConnectionStatus:
+      type: string
+      enum: [new, read, replied, archived, spam]
+    Connection:
+      type: object
+      properties:
+        id: {type: integer, format: int64}
+        name: {type: string}
+        email: {type: string, format: email}
+        subject: {type: string}
+        message: {type: string}
+        status: {$ref: "#/components/schemas/ConnectionStatus"}
+        ip_hash: {type: string, description: "Salted, truncated hash of the sender's IP. Never the address itself."}
+        user_agent: {type: string}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    ConnectionInput:
+      type: object
+      required: [name, email, message]
+      additionalProperties: false
+      properties:
+        name: {type: string, minLength: 1, maxLength: 100}
+        email: {type: string, format: email, maxLength: 254}
+        subject: {type: string, maxLength: 150}
+        message: {type: string, minLength: 10, maxLength: 5000}
+        website: {type: string, description: "Honeypot. Leave empty."}
+      example:
+        name: Ada Lovelace
+        email: ada@example.com
+        subject: Collaboration
+        message: Hi! I loved your portfolio and would like to chat about a project.
+    ConnectionReceipt:
+      type: object
+      properties:
+        id: {type: integer, format: int64, description: 0 when the submission was discarded as spam}
+        message: {type: string}
+    ConnectionPatch:
+      type: object
+      required: [status]
+      additionalProperties: false
+      properties:
+        status: {$ref: "#/components/schemas/ConnectionStatus"}
+    ConnectionList:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items: {$ref: "#/components/schemas/Connection"}
+        meta: {$ref: "#/components/schemas/Meta"}
+
+    Social:
+      type: object
+      required: [label, url]
+      properties:
+        label: {type: string, maxLength: 40, example: GitHub}
+        url: {type: string, format: uri, example: "https://github.com/you"}
+    Profile:
+      type: object
+      properties:
+        name: {type: string}
+        headline: {type: string}
+        bio: {type: string}
+        location: {type: string}
+        email: {type: string}
+        avatar_url: {type: string}
+        resume_url: {type: string}
+        available_for_work: {type: boolean}
+        socials:
+          type: array
+          items: {$ref: "#/components/schemas/Social"}
+        updated_at: {type: string, format: date-time}
+    ProfileInput:
+      type: object
+      required: [name]
+      additionalProperties: false
+      properties:
+        name: {type: string, minLength: 1, maxLength: 100}
+        headline: {type: string, maxLength: 160}
+        bio: {type: string, maxLength: 5000}
+        location: {type: string, maxLength: 100}
+        email: {type: string, format: email}
+        avatar_url: {type: string, format: uri}
+        resume_url: {type: string, format: uri}
+        available_for_work: {type: boolean}
+        socials:
+          type: array
+          maxItems: 12
+          items: {$ref: "#/components/schemas/Social"}
+
+    ExperienceKind:
+      type: string
+      enum: [work, education, volunteer, award]
+    Experience:
+      type: object
+      properties:
+        id: {type: integer, format: int64}
+        kind: {$ref: "#/components/schemas/ExperienceKind"}
+        organization: {type: string}
+        title: {type: string}
+        location: {type: string}
+        start_date: {type: string, format: date}
+        end_date: {type: string, format: date, nullable: true, description: null means ongoing}
+        description: {type: string}
+    ExperienceInput:
+      type: object
+      required: [kind, organization, title, start_date]
+      additionalProperties: false
+      properties:
+        kind: {$ref: "#/components/schemas/ExperienceKind"}
+        organization: {type: string, minLength: 1, maxLength: 120}
+        title: {type: string, minLength: 1, maxLength: 120}
+        location: {type: string, maxLength: 100}
+        start_date: {type: string, format: date}
+        end_date: {type: string, format: date, nullable: true, description: Must not be before start_date}
+        description: {type: string, maxLength: 5000}
+    ExperienceList:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items: {$ref: "#/components/schemas/Experience"}
+        meta: {$ref: "#/components/schemas/Meta"}
+
+    Skill:
+      type: object
+      properties:
+        id: {type: integer, format: int64}
+        name: {type: string}
+        category: {type: string}
+        level: {type: integer, minimum: 1, maximum: 5, description: "1 = familiar, 5 = expert"}
+        sort_order: {type: integer}
+    SkillInput:
+      type: object
+      required: [name, level]
+      additionalProperties: false
+      properties:
+        name: {type: string, minLength: 1, maxLength: 60}
+        category: {type: string, maxLength: 60, default: General}
+        level: {type: integer, minimum: 1, maximum: 5}
+        sort_order: {type: integer, default: 0}
+    SkillList:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items: {$ref: "#/components/schemas/Skill"}
+        meta: {$ref: "#/components/schemas/Meta"}
